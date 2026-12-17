@@ -1,0 +1,56 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isPrincipalAdmin() {
+      return isSignedIn() && request.auth.token.role == 'principal_admin';
+    }
+    function isAdmin() {
+      return isSignedIn() && (request.auth.token.role == 'principal_admin' || request.auth.token.role == 'admin');
+    }
+    function isLinkedMom(childId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/family_links/$(request.auth.uid + '_' + childId)) &&
+        get(/databases/$(database)/documents/family_links/$(request.auth.uid + '_' + childId)).data.active == true;
+    }
+
+    // Account directory: admins manage metadata only; never stores plaintext passwords
+    match /accounts/{uid} {
+      allow read: if isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow write: if false; // Strictly managed via Cloud Functions + Admin SDK
+    }
+
+    // Child progress: strictly private to linked Mom/Tutor or the child account itself.
+    // Admins do NOT get automatic access to private child educational logs.
+    match /child_profiles/{childId} {
+      allow read: if isSignedIn() && (request.auth.uid == childId || isLinkedMom(childId));
+      allow write: if isSignedIn() && request.auth.uid == childId;
+
+      match /progress/{docId} {
+        allow read: if isSignedIn() && (request.auth.uid == childId || isLinkedMom(childId));
+        allow write: if isSignedIn() && request.auth.uid == childId;
+      }
+
+      match /mom_activities/{activityId} {
+        allow read: if isSignedIn() && (request.auth.uid == childId || isLinkedMom(childId));
+        allow write: if isLinkedMom(childId);
+      }
+    }
+
+    match /family_links/{linkId} {
+      allow read: if isSignedIn() && (resource.data.momUid == request.auth.uid || isAdmin());
+      allow write: if false; // Managed via Cloud Functions
+    }
+
+    match /admin_audit_logs/{logId} {
+      allow read: if isAdmin();
+      allow write: if false; // Append-only from Cloud Functions
+    }
+
+    match /fcm_tokens/{uid} {
+      allow read, write: if isSignedIn() && request.auth.uid == uid;
+    }
+  }
+}

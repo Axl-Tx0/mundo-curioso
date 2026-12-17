@@ -1,0 +1,850 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isPrincipalAdmin() {
+      return isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email.lower() == 'axeldelvalle737@gmail.com';
+    }
+
+    function isAdmin() {
+      return isPrincipalAdmin();
+    }
+
+    function isValidEmailDocId(emailId) {
+      return emailId is string &&
+        emailId.size() >= 3 &&
+        emailId.size() <= 200 &&
+        emailId == emailId.lower() &&
+        !emailId.matches('.*[/\\s].*');
+    }
+
+    function isApprovedTutor() {
+      return isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        isValidEmailDocId(request.auth.token.email.lower()) &&
+        exists(/databases/$(database)/documents/approved_tutors/$(request.auth.token.email.lower())) &&
+        get(/databases/$(database)/documents/approved_tutors/$(request.auth.token.email.lower())).data.status == 'ACTIVA';
+    }
+
+    function isValidUserAccount(data) {
+      return data.userId is string && isValidId(data.userId) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        data.role in ['student', 'mom_tutor', 'admin', 'principal_admin'] &&
+        data.status in ['ACTIVA', 'SUSPENDIDA'] &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAdminEntry(data) {
+      return data.adminUid is string && isValidId(data.adminUid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        data.role in ['admin', 'principal_admin'] &&
+        data.grantedBy is string && isValidId(data.grantedBy) &&
+        data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidChildProfile(data) {
+      return data.userId is string && isValidId(data.userId) &&
+        data.childName is string && data.childName.size() >= 1 && data.childName.size() <= 60 &&
+        data.avatarKey is string && data.avatarKey.size() >= 1 && data.avatarKey.size() <= 40 &&
+        (!('linkedMomUid' in data) || (data.linkedMomUid is string && isValidId(data.linkedMomUid))) &&
+        data.totalStars is int && data.totalStars >= 0 && data.totalStars <= 1000000 &&
+        data.storiesCompletedCount is int && data.storiesCompletedCount >= 0 && data.storiesCompletedCount <= 10000 &&
+        data.writingEntriesCount is int && data.writingEntriesCount >= 0 && data.writingEntriesCount <= 10000 &&
+        data.badgesUnlockedCount is int && data.badgesUnlockedCount >= 0 && data.badgesUnlockedCount <= 100 &&
+        data.totalMinutesLearned is int && data.totalMinutesLearned >= 0 && data.totalMinutesLearned <= 10000000 &&
+        data.todayChallengesCompleted is int && data.todayChallengesCompleted >= 0 && data.todayChallengesCompleted <= 20 &&
+        data.reinforcementTopics is list && data.reinforcementTopics.size() <= 30 &&
+        (data.reinforcementTopics.size() == 0 || data.reinforcementTopics[0] is string) &&
+        data.subjectBreakdown is string && data.subjectBreakdown.size() <= 1000 &&
+        data.lastExamSummary is string && data.lastExamSummary.size() <= 500 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidMomActivity(data) {
+      return data.childUid is string && isValidId(data.childUid) &&
+        data.momUid is string && isValidId(data.momUid) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.subjectId is string && data.subjectId.size() >= 1 && data.subjectId.size() <= 40 &&
+        data.topic is string && data.topic.size() <= 120 &&
+        data.difficulty is int && data.difficulty >= 1 && data.difficulty <= 4 &&
+        data.instructions is string && data.instructions.size() <= 1000 &&
+        data.suggestedDate is string && data.suggestedDate.size() <= 20 &&
+        data.questionsJson is string && data.questionsJson.size() <= 50000 &&
+        data.childAnswersJson is string && data.childAnswersJson.size() <= 20000 &&
+        data.momReviewJson is string && data.momReviewJson.size() <= 20000 &&
+        data.status in ['PENDIENTE', 'COMPLETADA', 'REVISADA'] &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidFamilyInvite(data) {
+      return data.momUid is string && isValidId(data.momUid) &&
+        data.momDisplayName is string && data.momDisplayName.size() >= 1 && data.momDisplayName.size() <= 80 &&
+        data.status in ['ACTIVO', 'USADO'] &&
+        (!('childUid' in data) || (data.childUid is string && isValidId(data.childUid))) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidManagedAccount(data) {
+      return data.identifier is string && data.identifier.size() >= 3 && data.identifier.size() <= 200 &&
+        data.identifierType in ['EMAIL', 'USERNAME'] &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        data.role in ['principal_admin', 'admin', 'mom_tutor', 'student'] &&
+        data.status in ['ACTIVA', 'INVITACION_PENDIENTE', 'SUSPENDIDA'] &&
+        data.createdByUid is string && isValidId(data.createdByUid) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAdminAuditLog(data) {
+      return data.actorUid is string && isValidId(data.actorUid) &&
+        data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 200 &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 120 &&
+        data.target is string && data.target.size() >= 1 && data.target.size() <= 200 &&
+        data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidUsernameKey(u) {
+      return u is string && u.size() >= 4 && u.size() <= 24 && u.matches('^[a-z0-9._\\-]+$');
+    }
+
+    function isValidApprovedTutor(data, emailId) {
+      return data.email is string &&
+        data.email.lower() == emailId &&
+        isValidEmailDocId(emailId) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        data.status in ['ACTIVA', 'SUSPENDIDA'] &&
+        data.grantedByUid is string && isValidId(data.grantedByUid) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidReportKey(k) {
+      return k is string && k.size() >= 3 && k.size() <= 128 && k.matches('^[a-zA-Z0-9._\\-]+$');
+    }
+
+    function isValidStudentActivityReport(data) {
+      return isValidReportKey(data.reportKey) &&
+        data.ownerUid is string && (data.ownerUid.size() == 0 || isValidId(data.ownerUid)) &&
+        data.accountUsername is string && (data.accountUsername.size() == 0 || isValidUsernameKey(data.accountUsername)) &&
+        data.accountRole in ['student', 'mom_tutor', 'admin', 'principal_admin'] &&
+        data.studentProfileId in ['esperanza', 'juliet'] &&
+        data.childName is string && data.childName.size() >= 1 && data.childName.size() <= 60 &&
+        data.avatarKey is string && data.avatarKey.size() >= 1 && data.avatarKey.size() <= 40 &&
+        data.linkedMomUid is string && (data.linkedMomUid.size() == 0 || isValidId(data.linkedMomUid)) &&
+        data.totalStars is int && data.totalStars >= 0 && data.totalStars <= 1000000 &&
+        data.storiesCompletedCount is int && data.storiesCompletedCount >= 0 && data.storiesCompletedCount <= 10000 &&
+        data.writingEntriesCount is int && data.writingEntriesCount >= 0 && data.writingEntriesCount <= 10000 &&
+        data.badgesUnlockedCount is int && data.badgesUnlockedCount >= 0 && data.badgesUnlockedCount <= 100 &&
+        data.totalMinutesLearned is int && data.totalMinutesLearned >= 0 && data.totalMinutesLearned <= 10000000 &&
+        data.todayChallengesCompleted is int && data.todayChallengesCompleted >= 0 && data.todayChallengesCompleted <= 20 &&
+        data.attemptsTotalCount is int && data.attemptsTotalCount >= 0 && data.attemptsTotalCount <= 100000 &&
+        data.attemptsCorrectCount is int && data.attemptsCorrectCount >= 0 && data.attemptsCorrectCount <= 100000 &&
+        data.lastActivitySummary is string && data.lastActivitySummary.size() <= 300 &&
+        data.subjectBreakdown is string && data.subjectBreakdown.size() <= 1000 &&
+        data.lastExamSummary is string && data.lastExamSummary.size() <= 500 &&
+        data.reinforcementTopics is list && data.reinforcementTopics.size() <= 30 &&
+        (data.reinforcementTopics.size() == 0 || data.reinforcementTopics[0] is string) &&
+        data.recentActivities is list && data.recentActivities.size() <= 25 &&
+        (data.recentActivities.size() == 0 || data.recentActivities[0] is string) &&
+        data.syncedAtLabel is string && data.syncedAtLabel.size() <= 40 &&
+        data.lastTxId is string && data.lastTxId.size() <= 128 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSha256Hex(h) {
+      return h is string && h.size() == 64 && h.matches('^[0-9a-f]{64}$');
+    }
+
+    function isOptionalHexOrEmpty(h, minLen, maxLen) {
+      return h is string && (h.size() == 0 || (h.size() >= minLen && h.size() <= maxLen && h.matches('^[0-9a-f]+$')));
+    }
+
+    function isValidCreatedByUsername(u) {
+      return u is string && (u.size() == 0 || isValidUsernameKey(u));
+    }
+
+    function isValidProvisionedCredential(data) {
+      return isValidUsernameKey(data.username) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.role in ['student', 'mom_tutor', 'admin'] &&
+        data.status in ['ACTIVA', 'SUSPENDIDA'] &&
+        data.saltHex is string && data.saltHex.size() >= 16 && data.saltHex.size() <= 64 &&
+        data.passwordHashHex is string && data.passwordHashHex.size() >= 32 && data.passwordHashHex.size() <= 128 &&
+        data.selfChangeSaltHex is string && data.selfChangeSaltHex.size() >= 16 && data.selfChangeSaltHex.size() <= 64 &&
+        isValidSha256Hex(data.selfChangeVerifierHex) &&
+        isOptionalHexOrEmpty(data.adminCapabilitySaltHex, 16, 64) &&
+        isOptionalHexOrEmpty(data.capabilityVerifierHex, 64, 64) &&
+        (data.role != 'admin' || (data.adminCapabilitySaltHex.size() >= 16 && isValidSha256Hex(data.capabilityVerifierHex))) &&
+        data.mustChangePassword is bool &&
+        data.providedByEmail is string && data.providedByEmail.size() >= 3 && data.providedByEmail.size() <= 200 &&
+        data.createdByUid is string && isValidId(data.createdByUid) &&
+        isValidCreatedByUsername(data.createdByUsername) &&
+        data.lastTxId is string && data.lastTxId.size() <= 128 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidLoginLookup(data) {
+      return isValidUsernameKey(data.username) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.role in ['student', 'mom_tutor', 'admin'] &&
+        data.status in ['ACTIVA', 'SUSPENDIDA'] &&
+        data.saltHex is string && data.saltHex.size() >= 16 && data.saltHex.size() <= 64 &&
+        data.passwordHashHex is string && data.passwordHashHex.size() >= 32 && data.passwordHashHex.size() <= 128 &&
+        data.selfChangeSaltHex is string && data.selfChangeSaltHex.size() >= 16 && data.selfChangeSaltHex.size() <= 64 &&
+        isOptionalHexOrEmpty(data.adminCapabilitySaltHex, 16, 64) &&
+        (data.role != 'admin' || data.adminCapabilitySaltHex.size() >= 16) &&
+        data.mustChangePassword is bool &&
+        data.providedByEmail is string && data.providedByEmail.size() >= 3 && data.providedByEmail.size() <= 200 &&
+        isValidCreatedByUsername(data.createdByUsername) &&
+        data.lastTxId is string && data.lastTxId.size() <= 128 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function challengeDocAfter(txId) {
+      return getAfter(/databases/$(database)/documents/admin_delegation_challenges/$(txId)).data;
+    }
+
+    function adminCredDoc(actorUsername) {
+      return get(/databases/$(database)/documents/admin_provisioned_credentials/$(actorUsername)).data;
+    }
+
+    function isValidDelegatedAdminProof(txId, targetUsername, allowedAction) {
+      return isValidId(txId) &&
+        !exists(/databases/$(database)/documents/admin_delegation_challenges/$(txId)) &&
+        existsAfter(/databases/$(database)/documents/admin_delegation_challenges/$(txId)) &&
+        challengeDocAfter(txId).txId == txId &&
+        challengeDocAfter(txId).targetUsername == targetUsername &&
+        challengeDocAfter(txId).actionType == allowedAction &&
+        isValidUsernameKey(challengeDocAfter(txId).actorUsername) &&
+        exists(/databases/$(database)/documents/admin_provisioned_credentials/$(challengeDocAfter(txId).actorUsername)) &&
+        adminCredDoc(challengeDocAfter(txId).actorUsername).status == 'ACTIVA' &&
+        adminCredDoc(challengeDocAfter(txId).actorUsername).role == 'admin' &&
+        isValidSha256Hex(adminCredDoc(challengeDocAfter(txId).actorUsername).capabilityVerifierHex) &&
+        challengeDocAfter(txId).proofSecret is string &&
+        challengeDocAfter(txId).proofSecret.size() >= 32 &&
+        challengeDocAfter(txId).proofSecret.size() <= 128 &&
+        hashing.sha256(challengeDocAfter(txId).proofSecret.toUtf8()).toHexString().lower() == adminCredDoc(challengeDocAfter(txId).actorUsername).capabilityVerifierHex;
+    }
+
+    function isFreshDelegatedAdminChallenge(txId, targetUsername) {
+      return isValidId(txId) &&
+        !exists(/databases/$(database)/documents/admin_delegation_challenges/$(txId)) &&
+        existsAfter(/databases/$(database)/documents/admin_delegation_challenges/$(txId)) &&
+        challengeDocAfter(txId).txId == txId &&
+        challengeDocAfter(txId).targetUsername == targetUsername &&
+        isValidUsernameKey(challengeDocAfter(txId).actorUsername) &&
+        exists(/databases/$(database)/documents/admin_provisioned_credentials/$(challengeDocAfter(txId).actorUsername)) &&
+        adminCredDoc(challengeDocAfter(txId).actorUsername).status == 'ACTIVA' &&
+        adminCredDoc(challengeDocAfter(txId).actorUsername).role == 'admin' &&
+        isValidSha256Hex(adminCredDoc(challengeDocAfter(txId).actorUsername).capabilityVerifierHex) &&
+        challengeDocAfter(txId).proofSecret is string &&
+        challengeDocAfter(txId).proofSecret.size() >= 32 &&
+        challengeDocAfter(txId).proofSecret.size() <= 128 &&
+        hashing.sha256(challengeDocAfter(txId).proofSecret.toUtf8()).toHexString().lower() == adminCredDoc(challengeDocAfter(txId).actorUsername).capabilityVerifierHex;
+    }
+
+    function isValidSelfPasswordProof(txId, username) {
+      return isValidId(txId) &&
+        !exists(/databases/$(database)/documents/admin_delegation_challenges/$(txId)) &&
+        existsAfter(/databases/$(database)/documents/admin_delegation_challenges/$(txId)) &&
+        challengeDocAfter(txId).txId == txId &&
+        challengeDocAfter(txId).targetUsername == username &&
+        challengeDocAfter(txId).actorUsername == username &&
+        challengeDocAfter(txId).actionType == 'SELF_PASSWORD' &&
+        exists(/databases/$(database)/documents/admin_provisioned_credentials/$(username)) &&
+        adminCredDoc(username).status == 'ACTIVA' &&
+        isValidSha256Hex(adminCredDoc(username).selfChangeVerifierHex) &&
+        challengeDocAfter(txId).proofSecret is string &&
+        challengeDocAfter(txId).proofSecret.size() >= 32 &&
+        challengeDocAfter(txId).proofSecret.size() <= 128 &&
+        hashing.sha256(challengeDocAfter(txId).proofSecret.toUtf8()).toHexString().lower() == adminCredDoc(username).selfChangeVerifierHex;
+    }
+
+    function isValidActivitySyncProof(txId, username) {
+      return isValidId(txId) &&
+        !exists(/databases/$(database)/documents/admin_delegation_challenges/$(txId)) &&
+        existsAfter(/databases/$(database)/documents/admin_delegation_challenges/$(txId)) &&
+        challengeDocAfter(txId).txId == txId &&
+        challengeDocAfter(txId).targetUsername == username &&
+        challengeDocAfter(txId).actorUsername == username &&
+        challengeDocAfter(txId).actionType == 'ACTIVITY_SYNC' &&
+        exists(/databases/$(database)/documents/admin_provisioned_credentials/$(username)) &&
+        adminCredDoc(username).status == 'ACTIVA' &&
+        isValidSha256Hex(adminCredDoc(username).selfChangeVerifierHex) &&
+        challengeDocAfter(txId).proofSecret is string &&
+        challengeDocAfter(txId).proofSecret.size() >= 32 &&
+        challengeDocAfter(txId).proofSecret.size() <= 128 &&
+        hashing.sha256(challengeDocAfter(txId).proofSecret.toUtf8()).toHexString().lower() == adminCredDoc(username).selfChangeVerifierHex;
+    }
+
+    function isValidCommittedDelegatedDelete(username, lastTxId) {
+      return isValidId(lastTxId) &&
+        exists(/databases/$(database)/documents/admin_delegation_challenges/$(lastTxId)) &&
+        get(/databases/$(database)/documents/admin_delegation_challenges/$(lastTxId)).data.txId == lastTxId &&
+        get(/databases/$(database)/documents/admin_delegation_challenges/$(lastTxId)).data.actionType == 'DELETE' &&
+        get(/databases/$(database)/documents/admin_delegation_challenges/$(lastTxId)).data.targetUsername == username &&
+        get(/databases/$(database)/documents/admin_delegation_challenges/$(lastTxId)).data.actorUsername != username &&
+        exists(/databases/$(database)/documents/admin_provisioned_credentials/$(get(/databases/$(database)/documents/admin_delegation_challenges/$(lastTxId)).data.actorUsername)) &&
+        adminCredDoc(get(/databases/$(database)/documents/admin_delegation_challenges/$(lastTxId)).data.actorUsername).status == 'ACTIVA' &&
+        adminCredDoc(get(/databases/$(database)/documents/admin_delegation_challenges/$(lastTxId)).data.actorUsername).role == 'admin';
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isSignedIn() &&
+        isValidId(userId) &&
+        (request.auth.uid == userId || isAdmin()) &&
+        incoming().keys().hasAll(['userId', 'email', 'displayName', 'role', 'status', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'email', 'displayName', 'role', 'status', 'createdAt', 'updatedAt']) &&
+        incoming().userId == userId &&
+        isValidUserAccount(incoming()) &&
+        (incoming().role in ['student', 'mom_tutor'] || isAdmin());
+      allow update: if isSignedIn() &&
+        isValidId(userId) &&
+        isValidUserAccount(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          isAdmin() ||
+          (
+            request.auth.uid == userId &&
+            incoming().role == existing().role &&
+            incoming().status == existing().status &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    match /admins/{adminUid} {
+      allow get: if isPrincipalAdmin() && isValidId(adminUid);
+      allow list: if isPrincipalAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // Child progress: strictly isolated to the child or linked Mom. Admins do NOT access private child logs.
+    match /child_profiles/{childUid} {
+      allow get: if isSignedIn() &&
+        isValidId(childUid) &&
+        (request.auth.uid == childUid || resource.data.linkedMomUid == request.auth.uid);
+      allow list: if isSignedIn() &&
+        (resource.data.userId == request.auth.uid || resource.data.linkedMomUid == request.auth.uid);
+      allow create: if isSignedIn() &&
+        isValidId(childUid) &&
+        request.auth.uid == childUid &&
+        incoming().userId == childUid &&
+        incoming().keys().hasAll([
+          'userId', 'childName', 'avatarKey', 'totalStars', 'storiesCompletedCount',
+          'writingEntriesCount', 'badgesUnlockedCount', 'totalMinutesLearned',
+          'todayChallengesCompleted', 'reinforcementTopics', 'subjectBreakdown',
+          'lastExamSummary', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'childName', 'avatarKey', 'linkedMomUid', 'totalStars',
+          'storiesCompletedCount', 'writingEntriesCount', 'badgesUnlockedCount',
+          'totalMinutesLearned', 'todayChallengesCompleted', 'reinforcementTopics',
+          'subjectBreakdown', 'lastExamSummary', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidChildProfile(incoming());
+      allow update: if isSignedIn() &&
+        isValidId(childUid) &&
+        request.auth.uid == childUid &&
+        isValidChildProfile(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'childName', 'avatarKey', 'linkedMomUid', 'totalStars',
+          'storiesCompletedCount', 'writingEntriesCount', 'badgesUnlockedCount',
+          'totalMinutesLearned', 'todayChallengesCompleted', 'reinforcementTopics',
+          'subjectBreakdown', 'lastExamSummary', 'updatedAt'
+        ]);
+      allow delete: if isSignedIn() && isValidId(childUid) && request.auth.uid == childUid;
+
+      match /mom_activities/{activityId} {
+        allow get: if isSignedIn() &&
+          isValidId(activityId) &&
+          (request.auth.uid == childUid || resource.data.momUid == request.auth.uid);
+        allow list: if isSignedIn() &&
+          (request.auth.uid == childUid || resource.data.momUid == request.auth.uid);
+        allow create: if isSignedIn() &&
+          isValidId(activityId) &&
+          incoming().keys().hasAll([
+            'childUid', 'momUid', 'title', 'subjectId', 'topic', 'difficulty',
+            'instructions', 'suggestedDate', 'questionsJson', 'childAnswersJson',
+            'momReviewJson', 'status', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'childUid', 'momUid', 'title', 'subjectId', 'topic', 'difficulty',
+            'instructions', 'suggestedDate', 'questionsJson', 'childAnswersJson',
+            'momReviewJson', 'status', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().childUid == childUid &&
+          incoming().momUid == request.auth.uid &&
+          isValidMomActivity(incoming()) &&
+          exists(/databases/$(database)/documents/child_profiles/$(childUid)) &&
+          get(/databases/$(database)/documents/child_profiles/$(childUid)).data.linkedMomUid == request.auth.uid;
+        allow update: if isSignedIn() &&
+          isValidId(activityId) &&
+          isValidMomActivity(incoming()) &&
+          incoming().childUid == existing().childUid &&
+          incoming().momUid == existing().momUid &&
+          incoming().createdAt == existing().createdAt &&
+          (
+            (
+              request.auth.uid == childUid &&
+              existing().status == 'PENDIENTE' &&
+              incoming().status in ['COMPLETADA', 'REVISADA'] &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['childAnswersJson', 'status', 'updatedAt'])
+            ) ||
+            (
+              request.auth.uid == existing().momUid &&
+              existing().status != 'REVISADA' &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'title', 'subjectId', 'topic', 'difficulty', 'instructions',
+                'suggestedDate', 'questionsJson', 'momReviewJson', 'status', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isSignedIn() && isValidId(activityId) && resource.data.momUid == request.auth.uid;
+      }
+    }
+
+    match /family_invites/{inviteCode} {
+      allow get: if isSignedIn() && isValidId(inviteCode);
+      allow list: if isSignedIn() && resource.data.momUid == request.auth.uid;
+      allow create: if isSignedIn() &&
+        isValidId(inviteCode) &&
+        incoming().momUid == request.auth.uid &&
+        incoming().status == 'ACTIVO' &&
+        !('childUid' in incoming()) &&
+        incoming().keys().hasAll(['momUid', 'momDisplayName', 'status', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['momUid', 'momDisplayName', 'status', 'childUid', 'createdAt', 'updatedAt']) &&
+        isValidFamilyInvite(incoming());
+      allow update: if isSignedIn() &&
+        isValidId(inviteCode) &&
+        isValidFamilyInvite(incoming()) &&
+        existing().status == 'ACTIVO' &&
+        incoming().momUid == existing().momUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().status == 'USADO' &&
+        incoming().childUid == request.auth.uid &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['childUid', 'status', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(inviteCode) && resource.data.momUid == request.auth.uid;
+    }
+
+    match /managed_accounts/{accountId} {
+      allow get: if isAdmin() && isValidId(accountId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() &&
+        isValidId(accountId) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().keys().hasAll([
+          'identifier', 'identifierType', 'displayName', 'role', 'status',
+          'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'identifier', 'identifierType', 'displayName', 'role', 'status',
+          'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidManagedAccount(incoming()) &&
+        (incoming().role != 'principal_admin' || isPrincipalAdmin()) &&
+        (incoming().identifierType != 'EMAIL' || incoming().role in ['student', 'mom_tutor'] || incoming().identifier.lower() == 'axeldelvalle737@gmail.com');
+      allow update: if isAdmin() &&
+        isValidId(accountId) &&
+        isValidManagedAccount(incoming()) &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        (existing().role != 'principal_admin' || isPrincipalAdmin()) &&
+        (incoming().role != 'principal_admin' || isPrincipalAdmin()) &&
+        (incoming().identifierType != 'EMAIL' || incoming().role in ['student', 'mom_tutor'] || incoming().identifier.lower() == 'axeldelvalle737@gmail.com') &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'status', 'updatedAt']);
+      allow delete: if isAdmin() &&
+        isValidId(accountId) &&
+        (resource.data.role != 'principal_admin' || isPrincipalAdmin());
+    }
+
+    match /admin_audit_logs/{logId} {
+      allow get: if isAdmin() && isValidId(logId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() &&
+        isValidId(logId) &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().keys().hasAll(['actorUid', 'actorEmail', 'action', 'target', 'createdAt']) &&
+        incoming().keys().hasOnly(['actorUid', 'actorEmail', 'action', 'target', 'createdAt']) &&
+        isValidAdminAuditLog(incoming());
+      allow update, delete: if false;
+    }
+
+    match /admin_provisioned_credentials/{username} {
+      allow get: if isAdmin() && isValidUsernameKey(username);
+      allow list: if isAdmin();
+      allow create: if isValidUsernameKey(username) &&
+        incoming().username == username &&
+        incoming().keys().hasAll([
+          'username', 'displayName', 'role', 'status', 'saltHex', 'passwordHashHex',
+          'selfChangeSaltHex', 'selfChangeVerifierHex', 'adminCapabilitySaltHex', 'capabilityVerifierHex',
+          'mustChangePassword', 'providedByEmail', 'createdByUid', 'createdByUsername', 'lastTxId',
+          'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'username', 'displayName', 'role', 'status', 'saltHex', 'passwordHashHex',
+          'selfChangeSaltHex', 'selfChangeVerifierHex', 'adminCapabilitySaltHex', 'capabilityVerifierHex',
+          'mustChangePassword', 'providedByEmail', 'createdByUid', 'createdByUsername', 'lastTxId',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidProvisionedCredential(incoming()) &&
+        (
+          (isAdmin() && incoming().createdByUid == request.auth.uid) ||
+          (
+            incoming().role in ['student', 'mom_tutor'] &&
+            isValidDelegatedAdminProof(incoming().lastTxId, username, 'PROVISION') &&
+            incoming().createdByUsername == challengeDocAfter(incoming().lastTxId).actorUsername
+          )
+        );
+      allow update: if isValidUsernameKey(username) &&
+        isValidProvisionedCredential(incoming()) &&
+        incoming().username == existing().username &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdByUsername == existing().createdByUsername &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'role', 'status', 'saltHex', 'passwordHashHex',
+              'selfChangeSaltHex', 'selfChangeVerifierHex', 'adminCapabilitySaltHex', 'capabilityVerifierHex',
+              'mustChangePassword', 'lastTxId', 'updatedAt'
+            ])
+          ) ||
+          (
+            existing().role in ['student', 'mom_tutor'] &&
+            incoming().role in ['student', 'mom_tutor'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'role', 'status', 'saltHex', 'passwordHashHex',
+              'selfChangeSaltHex', 'selfChangeVerifierHex', 'adminCapabilitySaltHex', 'capabilityVerifierHex',
+              'mustChangePassword', 'lastTxId', 'updatedAt'
+            ]) &&
+            isFreshDelegatedAdminChallenge(incoming().lastTxId, username) &&
+            (
+              challengeDocAfter(incoming().lastTxId).actionType == 'PROVISION' ||
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'lastTxId', 'updatedAt']) &&
+                (
+                  challengeDocAfter(incoming().lastTxId).actionType == 'STATUS' ||
+                  (challengeDocAfter(incoming().lastTxId).actionType == 'DELETE' && incoming().status == 'SUSPENDIDA')
+                )
+              )
+            )
+          ) ||
+          (
+            incoming().role == existing().role &&
+            incoming().status == existing().status &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'saltHex', 'passwordHashHex', 'selfChangeSaltHex', 'selfChangeVerifierHex',
+              'adminCapabilitySaltHex', 'capabilityVerifierHex', 'mustChangePassword', 'lastTxId', 'updatedAt'
+            ]) &&
+            isValidSelfPasswordProof(incoming().lastTxId, username)
+          )
+        );
+      allow delete: if isValidUsernameKey(username) &&
+        (
+          isAdmin() ||
+          (
+            existing().role in ['student', 'mom_tutor'] &&
+            isValidCommittedDelegatedDelete(username, existing().lastTxId)
+          )
+        );
+    }
+
+    match /login_lookup/{username} {
+      // Single-doc lookup by exact username for cross-device login without admin Google account; collection listing is strictly forbidden.
+      allow get: if isValidUsernameKey(username);
+      allow list: if false;
+      allow create: if isValidUsernameKey(username) &&
+        incoming().username == username &&
+        incoming().keys().hasAll([
+          'username', 'displayName', 'role', 'status', 'saltHex', 'passwordHashHex',
+          'selfChangeSaltHex', 'adminCapabilitySaltHex', 'mustChangePassword', 'providedByEmail',
+          'createdByUsername', 'lastTxId', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'username', 'displayName', 'role', 'status', 'saltHex', 'passwordHashHex',
+          'selfChangeSaltHex', 'adminCapabilitySaltHex', 'mustChangePassword', 'providedByEmail',
+          'createdByUsername', 'lastTxId', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidLoginLookup(incoming()) &&
+        (
+          isAdmin() ||
+          (
+            incoming().role in ['student', 'mom_tutor'] &&
+            isValidDelegatedAdminProof(incoming().lastTxId, username, 'PROVISION') &&
+            incoming().createdByUsername == challengeDocAfter(incoming().lastTxId).actorUsername
+          )
+        );
+      allow update: if isValidUsernameKey(username) &&
+        isValidLoginLookup(incoming()) &&
+        incoming().username == existing().username &&
+        incoming().createdByUsername == existing().createdByUsername &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'role', 'status', 'saltHex', 'passwordHashHex',
+              'selfChangeSaltHex', 'adminCapabilitySaltHex', 'mustChangePassword', 'lastTxId', 'updatedAt'
+            ])
+          ) ||
+          (
+            existing().role in ['student', 'mom_tutor'] &&
+            incoming().role in ['student', 'mom_tutor'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'role', 'status', 'saltHex', 'passwordHashHex',
+              'selfChangeSaltHex', 'adminCapabilitySaltHex', 'mustChangePassword', 'lastTxId', 'updatedAt'
+            ]) &&
+            isFreshDelegatedAdminChallenge(incoming().lastTxId, username) &&
+            (
+              challengeDocAfter(incoming().lastTxId).actionType == 'PROVISION' ||
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'lastTxId', 'updatedAt']) &&
+                (
+                  challengeDocAfter(incoming().lastTxId).actionType == 'STATUS' ||
+                  (challengeDocAfter(incoming().lastTxId).actionType == 'DELETE' && incoming().status == 'SUSPENDIDA')
+                )
+              )
+            )
+          ) ||
+          (
+            incoming().role == existing().role &&
+            incoming().status == existing().status &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'saltHex', 'passwordHashHex', 'selfChangeSaltHex', 'adminCapabilitySaltHex',
+              'mustChangePassword', 'lastTxId', 'updatedAt'
+            ]) &&
+            isValidSelfPasswordProof(incoming().lastTxId, username)
+          )
+        );
+      allow delete: if isValidUsernameKey(username) &&
+        (
+          isAdmin() ||
+          (
+            existing().role in ['student', 'mom_tutor'] &&
+            isValidCommittedDelegatedDelete(username, existing().lastTxId)
+          )
+        );
+    }
+
+    match /admin_delegation_challenges/{txId} {
+      // Write-only challenge proof checked atomically in WriteBatch; nobody can read it back.
+      allow read: if false;
+      allow create: if isValidId(txId) &&
+        incoming().keys().hasAll(['txId', 'actorUsername', 'targetUsername', 'actionType', 'proofSecret', 'createdAt']) &&
+        incoming().keys().hasOnly(['txId', 'actorUsername', 'targetUsername', 'actionType', 'proofSecret', 'createdAt']) &&
+        incoming().txId == txId &&
+        isValidUsernameKey(incoming().actorUsername) &&
+        isValidUsernameKey(incoming().targetUsername) &&
+        incoming().actionType in ['PROVISION', 'STATUS', 'SELF_PASSWORD', 'DELETE', 'ACTIVITY_SYNC'] &&
+        incoming().proofSecret is string &&
+        incoming().proofSecret.size() >= 32 &&
+        incoming().proofSecret.size() <= 128 &&
+        incoming().createdAt is timestamp &&
+        incoming().createdAt <= request.time &&
+        (
+          (
+            incoming().actionType in ['PROVISION', 'STATUS', 'DELETE'] &&
+            (incoming().actionType != 'DELETE' || incoming().targetUsername != incoming().actorUsername) &&
+            exists(/databases/$(database)/documents/admin_provisioned_credentials/$(incoming().actorUsername)) &&
+            adminCredDoc(incoming().actorUsername).status == 'ACTIVA' &&
+            adminCredDoc(incoming().actorUsername).role == 'admin' &&
+            isValidSha256Hex(adminCredDoc(incoming().actorUsername).capabilityVerifierHex) &&
+            hashing.sha256(incoming().proofSecret.toUtf8()).toHexString().lower() == adminCredDoc(incoming().actorUsername).capabilityVerifierHex
+          ) ||
+          (
+            incoming().actionType in ['SELF_PASSWORD', 'ACTIVITY_SYNC'] &&
+            incoming().actorUsername == incoming().targetUsername &&
+            exists(/databases/$(database)/documents/admin_provisioned_credentials/$(incoming().actorUsername)) &&
+            adminCredDoc(incoming().actorUsername).status == 'ACTIVA' &&
+            isValidSha256Hex(adminCredDoc(incoming().actorUsername).selfChangeVerifierHex) &&
+            hashing.sha256(incoming().proofSecret.toUtf8()).toHexString().lower() == adminCredDoc(incoming().actorUsername).selfChangeVerifierHex
+          )
+        );
+      allow update, delete: if false;
+    }
+
+    match /approved_tutors/{emailId} {
+      allow get: if isValidEmailDocId(emailId) &&
+        (
+          isPrincipalAdmin() ||
+          (isSignedIn() && request.auth.token.email_verified == true && request.auth.token.email.lower() == emailId)
+        );
+      allow list: if isPrincipalAdmin();
+      allow create: if isPrincipalAdmin() &&
+        isValidEmailDocId(emailId) &&
+        incoming().keys().hasAll(['email', 'displayName', 'status', 'grantedByUid', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['email', 'displayName', 'status', 'grantedByUid', 'createdAt', 'updatedAt']) &&
+        incoming().grantedByUid == request.auth.uid &&
+        isValidApprovedTutor(incoming(), emailId);
+      allow update: if isPrincipalAdmin() &&
+        isValidEmailDocId(emailId) &&
+        isValidApprovedTutor(incoming(), emailId) &&
+        incoming().email == existing().email &&
+        incoming().grantedByUid == existing().grantedByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'status', 'updatedAt']);
+      allow delete: if isPrincipalAdmin() && isValidEmailDocId(emailId);
+    }
+
+    match /student_activity_reports/{reportKey} {
+      allow get, list: if isPrincipalAdmin() ||
+        isApprovedTutor() ||
+        (isSignedIn() && (resource.data.ownerUid == request.auth.uid || resource.data.linkedMomUid == request.auth.uid));
+      allow create: if isValidReportKey(reportKey) &&
+        incoming().reportKey == reportKey &&
+        incoming().keys().hasAll([
+          'reportKey', 'ownerUid', 'accountUsername', 'accountRole', 'studentProfileId',
+          'childName', 'avatarKey', 'linkedMomUid', 'totalStars', 'storiesCompletedCount',
+          'writingEntriesCount', 'badgesUnlockedCount', 'totalMinutesLearned',
+          'todayChallengesCompleted', 'attemptsTotalCount', 'attemptsCorrectCount',
+          'lastActivitySummary', 'subjectBreakdown', 'lastExamSummary',
+          'reinforcementTopics', 'recentActivities', 'syncedAtLabel', 'lastTxId',
+          'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'reportKey', 'ownerUid', 'accountUsername', 'accountRole', 'studentProfileId',
+          'childName', 'avatarKey', 'linkedMomUid', 'totalStars', 'storiesCompletedCount',
+          'writingEntriesCount', 'badgesUnlockedCount', 'totalMinutesLearned',
+          'todayChallengesCompleted', 'attemptsTotalCount', 'attemptsCorrectCount',
+          'lastActivitySummary', 'subjectBreakdown', 'lastExamSummary',
+          'reinforcementTopics', 'recentActivities', 'syncedAtLabel', 'lastTxId',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidStudentActivityReport(incoming()) &&
+        (
+          (
+            isSignedIn() &&
+            incoming().ownerUid == request.auth.uid &&
+            incoming().accountUsername == '' &&
+            incoming().lastTxId == '' &&
+            reportKey == 'g_' + request.auth.uid + '__' + incoming().studentProfileId
+          ) ||
+          (
+            incoming().ownerUid == '' &&
+            isValidUsernameKey(incoming().accountUsername) &&
+            reportKey == incoming().accountUsername + '__' + incoming().studentProfileId &&
+            isValidActivitySyncProof(incoming().lastTxId, incoming().accountUsername)
+          )
+        );
+      allow update: if isValidReportKey(reportKey) &&
+        isValidStudentActivityReport(incoming()) &&
+        incoming().reportKey == existing().reportKey &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().accountUsername == existing().accountUsername &&
+        incoming().studentProfileId == existing().studentProfileId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'accountRole', 'childName', 'avatarKey', 'linkedMomUid', 'totalStars',
+          'storiesCompletedCount', 'writingEntriesCount', 'badgesUnlockedCount',
+          'totalMinutesLearned', 'todayChallengesCompleted', 'attemptsTotalCount',
+          'attemptsCorrectCount', 'lastActivitySummary', 'subjectBreakdown',
+          'lastExamSummary', 'reinforcementTopics', 'recentActivities',
+          'syncedAtLabel', 'lastTxId', 'updatedAt'
+        ]) &&
+        (
+          (
+            isSignedIn() &&
+            existing().ownerUid == request.auth.uid &&
+            existing().accountUsername == '' &&
+            incoming().lastTxId == ''
+          ) ||
+          (
+            existing().ownerUid == '' &&
+            isValidUsernameKey(existing().accountUsername) &&
+            isValidActivitySyncProof(incoming().lastTxId, existing().accountUsername)
+          )
+        );
+      allow delete: if isPrincipalAdmin() && isValidReportKey(reportKey);
+    }
+
+    function isValidGithubRepo(repo) {
+      return repo is string &&
+        (repo.size() == 0 || (repo.size() >= 3 && repo.size() <= 120 && repo.matches('^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$')));
+    }
+
+    function isValidHttpsUrlOrEmpty(url) {
+      return url is string &&
+        (url.size() == 0 || (url.size() >= 12 && url.size() <= 500 && url.matches('^https://[^\\s]+$')));
+    }
+
+    function isValidAppUpdateConfig(data) {
+      return data.configId == 'updates' &&
+        isValidGithubRepo(data.githubRepo) &&
+        data.latestVersionCode is int && data.latestVersionCode >= 0 && data.latestVersionCode <= 1000000 &&
+        data.latestVersionName is string && data.latestVersionName.size() <= 40 &&
+        isValidHttpsUrlOrEmpty(data.downloadUrl) &&
+        data.releaseNotes is string && data.releaseNotes.size() <= 1500 &&
+        data.updatedByUid is string && isValidId(data.updatedByUid) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /app_config/{configId} {
+      // Single non-PII update config document readable by devices; collection listing denied.
+      allow get: if configId == 'updates';
+      allow list: if false;
+      allow create: if configId == 'updates' &&
+        isPrincipalAdmin() &&
+        incoming().keys().hasAll([
+          'configId', 'githubRepo', 'latestVersionCode', 'latestVersionName',
+          'downloadUrl', 'releaseNotes', 'updatedByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'configId', 'githubRepo', 'latestVersionCode', 'latestVersionName',
+          'downloadUrl', 'releaseNotes', 'updatedByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().updatedByUid == request.auth.uid &&
+        isValidAppUpdateConfig(incoming());
+      allow update: if configId == 'updates' &&
+        isPrincipalAdmin() &&
+        isValidAppUpdateConfig(incoming()) &&
+        incoming().configId == existing().configId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'githubRepo', 'latestVersionCode', 'latestVersionName',
+          'downloadUrl', 'releaseNotes', 'updatedByUid', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+  }
+}

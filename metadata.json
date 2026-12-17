@@ -1,0 +1,6 @@
+{
+  "name": "Mundo Curioso",
+  "description": "Aplicación educativa local-first para niñas de 9 a 11 años con Mimo el búho: matemáticas, lectura, escritura, 10 cuentos completos, juegos, ciencias, refuerzo adaptativo, examen diario, pruebas A4 imprimibles y Panel para Mamá.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
